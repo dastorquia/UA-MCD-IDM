@@ -151,7 +151,6 @@ kable(tabla_resumen, digits = 2)
 # cluster 2. Estos últimos pesan aproximadamente 3.4 kg (3419.16 g), mientras que los del cluster 1 pesan aproximadamente 
 # 4.5 kg (4580.09 g).
 
-
 tabyl(pinguinos_mixto, island, cluster_hc)
 tabyl(pinguinos_mixto, sex, cluster_hc)
 
@@ -161,11 +160,10 @@ tabyl(pinguinos_mixto, sex, cluster_hc)
 # en el cluster 1 predominan los pinguinos masculinos (168 ejemplares), y que en el cluster 2 observamos la ausencia de los pinguinos
 # masculinos. En este último solo se encuentran 107 pinguinos femeninos.
 
-
 ### Conclusiones ###
 # Comparando los dos agrupamientos, uno solo con las variables numéricas y el otro con variables mixtas
 # (sumando sexo e isla), podemos observar que en el primero los criterios dominantes fueron la longitud
-# de las aletas y la masa corporal, mientras que en el segundo agrupamiento el criterio dominante fué el sexo.
+# de las aletas y la masa corporal, mientras que en el segundo agrupamiento el criterio dominante fue el sexo.
 
 
 
