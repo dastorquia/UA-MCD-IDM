@@ -1,17 +1,7 @@
 # =============================================================================
 # TP CART — Árboles de clasificación aplicados a la supervivencia en el Titanic
 # Introducción a Data Mining — Universidad Austral
-# Grupo 2 — Integrantes: (completar nombres y apellidos de todos los integrantes)
-#
-# Script equivalente al informe TP_CART_Titanic_Grupo2.Rmd.
-# Produce por consola los mismos resultados y guarda las figuras en ./graficos/
-#
-# Uso:    Rscript TP_CART_Titanic_Grupo2.R
-#         (o abrirlo en RStudio y hacer Source)
-# Requiere: titanic.csv en el directorio de trabajo.
-# Paquetes: rpart, rpart.plot, pROC, ggplot2, dplyr, tidyr, knitr, scales
-# Tiempo aproximado de ejecución: 3 minutos (la validación cruzada repetida
-# es la parte lenta).
+# Grupo 2 — Integrantes: Arias, Astorquia, Broccolo, Calviño, Magnano
 # =============================================================================
 
 ## 0. PREPARATIVOS ------------------------------------------------------------
@@ -26,7 +16,8 @@ library(knitr)
 library(skimr)
 
 # ---- Semilla global: TODO el trabajo es reproducible a partir de acá ----
-set.seed(222)
+semilla <- 222
+set.seed(semilla)
 
 # ---- Paleta y tema gráfico comunes ----
 C_NO <- "#f47230"; C_SI <- "#257de0"; C_GRIS <- "#CDC9C9"
@@ -41,20 +32,47 @@ theme_set(tema)
 ## 1. EXPLORACIÓN Y PREPARACIÓN DE LOS DATOS ----------------------------------
 
 titanic <- read.csv("~/UA-MCD-IDM/TP4 - Arboles/titanic.csv", stringsAsFactors = FALSE)
-dfTitanic<-mutate(titanic, Survived = factor(Survived, levels = c(0,1), labels = c("No","Si")),
-                  Pclass=factor(Pclass),
-                  Sex=factor(Sex),
-                  Embarked=factor(Embarked))
+
+# -----------------------------------------------------------------------------
+# Preparación determinística (sin parámetros aprendidos de los datos).
+# Se aplica igual a entrenamiento, prueba y al test.csv de Kaggle.
+# -----------------------------------------------------------------------------
+preparar_base <- function(df) {
+  df$Title <- ifelse(grepl("Mr\\.", df$Name), "Mr",
+                     ifelse(grepl("Mrs\\.|Mme\\.", df$Name), "Mrs",
+                            ifelse(grepl("Miss\\.|Mlle\\.|Ms\\.", df$Name), "Miss",
+                                   ifelse(grepl("Master\\.", df$Name), "Master",
+                                          "Otros"))))
+  df$Title <- factor(df$Title, levels = c("Master", "Miss", "Mr", "Mrs", "Otros"))
+  
+  dk <- substr(df$Cabin, 1, 1)
+  dk[is.na(dk) | dk == ""] <- "Desconocido"
+  dk[dk == "T"] <- "A"            # un único caso en cubierta T: se une a la cubierta A
+  df$Deck     <- factor(dk, levels = c("A","B","C","D","E","F","G","Desconocido"))
+  df$HasCabin <- factor(ifelse(df$Deck == "Desconocido", "No", "Si"), levels = c("No","Si"))
+  
+  return(df)
+}
+
+# Un único objeto de trabajo: convierte los tipos y agrega las variables derivadas.
+dfTitanic <- titanic %>%
+  mutate(Survived = factor(Survived, levels = c(0,1), labels = c("No","Si")),
+         Pclass   = factor(Pclass),
+         Sex      = factor(Sex),
+         Embarked = factor(na_if(Embarked, ""))) %>%   # el vacío pasa a NA
+  preparar_base()
+
 skim(dfTitanic)
+print(table(dfTitanic$Title))
 
 tabla_sup <- dfTitanic %>%
   count(Survived) %>%
-  mutate(Clase = ifelse(Survived == 0, "No sobrevivió", "Sobrevivió"),
+  mutate(Clase = ifelse(Survived == "No", "No sobrevivió", "Sobrevivió"),
          Proporcion = round(n / sum(n), 4)) %>%
   select(Clase, n, Proporcion)
 kable(tabla_sup, caption = "Distribución de la variable respuesta (n = 891)")
 
-# De los 891 registros, el 61,62% no sobrevivió y el 38,38% restante sí lo hizo. 
+# De los 891 registros, el 61,62% no sobrevivió y el 38,38% restante sí lo hizo.
 
 faltantes <- data.frame(
   Variable = names(titanic),
@@ -69,54 +87,28 @@ print(faltantes, row.names = FALSE)
 
 # Se decidió imputar los valores faltantes referentes a "Age" y "Embarked".
 # Mientras que no se imputaron los valores faltantes de "Cabin". Para no perder
-# esa información lo que se hizo fue crear dos nuevas variables, utilizadas para 
-# reflejar si el pasajero tenía o no cabina. 
+# esa información lo que se hizo fue crear dos nuevas variables, utilizadas para
+# reflejar si el pasajero tenía o no cabina.
 
-# -----------------------------------------------------------------------------
-# Preparación determinística (sin parámetros aprendidos de los datos).
-# Se aplica igual a entrenamiento, prueba y al test.csv de Kaggle.
-# -----------------------------------------------------------------------------
-preparar_base <- function(df) {
-  df$Title <- ifelse(grepl("Mr\\.", df$Name), "Mr",
-                     ifelse(grepl("Mrs\\.|Mme\\.", df$Name), "Mrs",
-                            ifelse(grepl("Miss\\.|Mlle\\.|Ms\\.", df$Name), "Miss",
-                                   ifelse(grepl("Master\\.", df$Name), "Master",
-                                          "Otros"))))
-  df$Title <- factor(
-    df$Title,
-    levels = c("Master", "Miss", "Mr", "Mrs", "Otros"))
+# A continuación se calcula la tasa de supervivencia según las categorías consideradas.
 
-  dk <- substr(df$Cabin, 1, 1)
-  dk[is.na(dk) | dk == ""] <- "Desconocido"
-  dk[dk == "T"] <- "A"            # un único caso en cubierta T: se une a la cubierta A
-  df$Deck     <- factor(dk, levels = c("A","B","C","D","E","F","G","Desconocido"))
-  df$HasCabin <- factor(ifelse(df$Deck == "Desconocido", "No", "Si"), levels = c("No","Si"))
-
-  return(df)
-}
-
-datos <- preparar_base(titanic)
-print(table(datos$Title))
-
-
-### HASTA ACA LO TENEMOS BIEN CONTROLADO ###
-
-# ---- Gráficos exploratorios ----
 tasa_por <- function(df, var) {
   df %>% filter(!is.na(.data[[var]])) %>%
     group_by(nivel = as.factor(.data[[var]])) %>%
     summarise(n = n(), tasa = mean(Survived == "Si"), .groups = "drop") %>%
     mutate(variable = var)
 }
+
 tasas <- bind_rows(lapply(c("Sex","Pclass","Title","Embarked"),
                           function(v) tasa_por(dfTitanic, v)))
 tasas$variable <- factor(tasas$variable,
                          levels = c("Sex","Pclass","Title","Embarked"),
                          labels = c("Sexo","Clase","Título","Puerto"))
 
-g_sup <- ggplot(tasas, aes(x = nivel, y = tasa)) +
+ggplot(tasas, aes(x = nivel, y = tasa)) +
   geom_col(fill = C_SI, width = 0.68) +
-  geom_hline(yintercept = mean(datos$Survived == "Si"), linetype = "dashed", colour = C_GRIS) +
+  geom_hline(yintercept = mean(dfTitanic$Survived == "Si"),
+             linetype = "dashed", colour = C_GRIS) +
   geom_text(aes(label = sprintf("%.0f%%\n(n=%d)", 100*tasa, n)), vjust = -0.18,
             size = 2.9, lineheight = 0.9, colour = "#191919") +
   facet_wrap(~variable, scales = "free_x", nrow = 2) +
@@ -127,36 +119,23 @@ g_sup <- ggplot(tasas, aes(x = nivel, y = tasa)) +
        subtitle = "La línea punteada marca la tasa global (38,4 %)",
        x = NULL, y = "Sobrevivientes")
 
-g_edad <- ggplot(datos %>% filter(!is.na(Age)), aes(Age, fill = Survived, colour = Survived)) +
-  geom_density(alpha = 0.28, linewidth = 0.7) +
-  scale_fill_manual(values = c(No = C_NO, Si = C_SI)) +
-  scale_colour_manual(values = c(No = C_NO, Si = C_SI)) +
-  labs(title = "Distribución de la edad según supervivencia", x = "Años", y = "Densidad")
-
-g_fare <- ggplot(datos, aes(Survived, Fare + 1, fill = Survived)) +
-  geom_boxplot(width = 0.5, outlier.size = 0.7, outlier.colour = C_GRIS, alpha = 0.85) +
-  scale_y_log10() + scale_fill_manual(values = c(No = C_NO, Si = C_SI), guide = "none") +
-  labs(title = "Tarifa según supervivencia (escala logarítmica)", x = NULL, y = "Fare + 1")
-
 ## 2. PARTICIÓN EN ENTRENAMIENTO Y PRUEBA -------------------------------------
 
-seccion("2. PARTICIÓN EN ENTRENAMIENTO Y PRUEBA (70/30 ESTRATIFICADA)")
-
-set.seed(SEMILLA)
-indices_train <- unlist(lapply(levels(datos$Survived), function(cl) {
-  i <- which(datos$Survived == cl)
+set.seed(semilla)
+indices_train <- unlist(lapply(levels(dfTitanic$Survived), function(cl) {
+  i <- which(dfTitanic$Survived == cl)
   sample(i, round(0.70 * length(i)))
 }))
-train <- datos[indices_train, ]
-test  <- datos[-indices_train, ]
+train <- dfTitanic[indices_train, ]
+test  <- dfTitanic[-indices_train, ]
 
 comparacion_split <- data.frame(
   Conjunto = c("Entrenamiento", "Prueba", "Total"),
-  n = c(nrow(train), nrow(test), nrow(datos)),
+  n = c(nrow(train), nrow(test), nrow(dfTitanic)),
   Sobrevivientes = c(sum(train$Survived == "Si"), sum(test$Survived == "Si"),
-                     sum(datos$Survived == "Si")),
+                     sum(dfTitanic$Survived == "Si")),
   Proporcion = round(c(mean(train$Survived == "Si"), mean(test$Survived == "Si"),
-                       mean(datos$Survived == "Si")), 4))
+                       mean(dfTitanic$Survived == "Si")), 4))
 print(comparacion_split, row.names = FALSE)
 cat("\nLa proporción de sobrevivientes es prácticamente idéntica: la estratificación funcionó.\n")
 
@@ -181,13 +160,14 @@ aplicar_imputacion <- function(df, p) {
 train <- aplicar_imputacion(train, par_imp)
 test  <- aplicar_imputacion(test,  par_imp)
 
-subtitulo("Medianas de edad por título estimadas en entrenamiento (años)")
+cat("\n--- Medianas de edad por título estimadas en entrenamiento (años) ---\n")
 print(data.frame(Titulo = names(par_imp$edad_por_titulo),
                  Mediana_edad = as.numeric(par_imp$edad_por_titulo)), row.names = FALSE)
 
-## 3. MODELOS DE REFERENCIA ---------------------------------------------------
+# Chequeo de que no quedaron faltantes
+cat("\nNA restantes -> train:", sum(is.na(train$Age_imp)), "| test:", sum(is.na(test$Age_imp)), "\n")
 
-seccion("3. MODELOS DE REFERENCIA")
+## 3. MODELOS DE REFERENCIA ---------------------------------------------------
 
 metricas <- function(real, pred) {
   tp <- sum(pred == "Si" & real == "Si"); tn <- sum(pred == "No" & real == "No")
@@ -218,7 +198,7 @@ pred_mayoritaria <- factor(rep("No", nrow(test)), levels = c("No","Si"))
 pred_sexo <- factor(ifelse(test$Sex == "female", "Si", "No"), levels = c("No","Si"))
 
 f_base <- Survived ~ Pclass + Sex + Age_imp + SibSp + Parch + Fare + Embarked
-set.seed(SEMILLA)
+set.seed(222)
 arbol_default <- rpart(f_base, data = train, method = "class")
 pred_default  <- predict(arbol_default, test, type = "class")
 
@@ -227,8 +207,12 @@ referencias <- rbind(
   "Regla del sexo (mujeres = sobreviven)" = metricas(test$Survived, pred_sexo),
   "Arbol rpart por defecto" = metricas(test$Survived, pred_default))
 print(round(referencias, 4))
-cat("\nEl árbol por defecto tiene", sum(arbol_default$frame$var == "<leaf>"), "hojas.\n")
-cat("Ese 82,1 % es la vara exigente que debe superar el modelo tuneado.\n")
+
+cat(sprintf("\nEl árbol por defecto tiene %d hojas y alcanza %.1f%% de accuracy.\nEsa es la vara exigente que debe superar el modelo tuneado.\n",
+            sum(arbol_default$frame$var == "<leaf>"),
+            100 * referencias["Arbol rpart por defecto", "Accuracy"]))
+
+### hasta acá debería estar bien ###
 
 ## 4. VALIDACIÓN CRUZADA, TUNEO Y PODA ----------------------------------------
 
