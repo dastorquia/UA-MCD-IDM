@@ -55,7 +55,7 @@ preparar_base <- function(df) {
 
 # Un único objeto de trabajo: convierte los tipos y agrega las variables derivadas.
 dfTitanic <- titanic %>%
-  mutate(Survived = factor(Survived, levels = c(0,1), labels = c("No","Si")),
+  mutate(Survived = factor(Survived, levels = c(1,0), labels = c("Si","No")),
          Pclass   = factor(Pclass),
          Sex      = factor(Sex),
          Embarked = factor(na_if(Embarked, "")),
@@ -217,6 +217,42 @@ levels(train$Survived)
 
 arbol.titanic.simple <- rpart(formula, data = dfTitanic, control = rpart.control(minbucket = 50))
 rpart.plot(arbol.titanic.simple) # gráfico del arbol simple
+
+
+## 4. Validación cruzada
+
+# Seleccionamos solo las variables que vamos a usar para entrenar el modelo
+
+train <- train[, c(2, 3, 5, 6, 12, 14)]
+
+# Eliminamos los 2 registros que tienen valores faltantes en Embarked
+
+train <- na.omit(train)
+
+caret.control <- trainControl(method = "repeatedcv",
+                              number = 10, #10kf
+                              repeats = 3) #repetidas 3 veces
+
+train$Survived = as.factor(train$Survived)
+
+arbolcv <- train(Survived ~ ., 
+                 data = train,
+                 method = "rpart",
+                 trControl = caret.control,
+                 tuneLength = 15) #se usan 15 valores distíntos para de CP
+
+arbolcv
+
+# Gráfico del mejor modelo, aquel que da cp=0
+
+library(rpart.plot)
+prp(arbolcv$finalModel, type = 0, extra = 1, under = TRUE)
+
+
+# Probabilidad
+
+knitr::kable(head(predict(arbolcv$finalModel,newdata = test, type = "prob")))
+
 
 ## 4. VALIDACIÓN CRUZADA, TUNEO Y PODA ----------------------------------------
 
