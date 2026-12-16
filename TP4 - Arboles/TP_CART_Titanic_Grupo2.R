@@ -14,6 +14,7 @@ library(dplyr)
 library(tidyr)
 library(knitr)
 library(skimr)
+library(caret)
 
 # ---- Semilla global: TODO el trabajo es reproducible a partir de acá ----
 semilla <- 222
@@ -34,8 +35,7 @@ theme_set(tema)
 titanic <- read.csv("~/UA-MCD-IDM/TP4 - Arboles/titanic.csv", stringsAsFactors = FALSE)
 
 # -----------------------------------------------------------------------------
-# Preparación determinística (sin parámetros aprendidos de los datos).
-# Se aplica igual a entrenamiento, prueba y al test.csv de Kaggle.
+# Preparación de la base de datos
 # -----------------------------------------------------------------------------
 preparar_base <- function(df) {
   df$Title <- ifelse(grepl("Mr\\.", df$Name), "Mr",
@@ -45,11 +45,10 @@ preparar_base <- function(df) {
                                           "Otros"))))
   df$Title <- factor(df$Title, levels = c("Master", "Miss", "Mr", "Mrs", "Otros"))
   
-  dk <- substr(df$Cabin, 1, 1)
-  dk[is.na(dk) | dk == ""] <- "Desconocido"
-  dk[dk == "T"] <- "A"            # un único caso en cubierta T: se une a la cubierta A
-  df$Deck     <- factor(dk, levels = c("A","B","C","D","E","F","G","Desconocido"))
-  df$HasCabin <- factor(ifelse(df$Deck == "Desconocido", "No", "Si"), levels = c("No","Si"))
+  df$HasCabin <- factor(
+    ifelse(is.na(df$Cabin) | df$Cabin == "", "No", "Si"),
+    levels = c("No", "Si")
+  )
   
   return(df)
 }
@@ -59,7 +58,8 @@ dfTitanic <- titanic %>%
   mutate(Survived = factor(Survived, levels = c(0,1), labels = c("No","Si")),
          Pclass   = factor(Pclass),
          Sex      = factor(Sex),
-         Embarked = factor(na_if(Embarked, ""))) %>%   # el vacío pasa a NA
+         Embarked = factor(na_if(Embarked, "")),
+         PassengerId = factor(PassengerId)) %>%   # el vacío pasa a NA
   preparar_base()
 
 skim(dfTitanic)
@@ -72,23 +72,27 @@ tabla_sup <- dfTitanic %>%
   select(Clase, n, Proporcion)
 kable(tabla_sup, caption = "Distribución de la variable respuesta (n = 891)")
 
+q <- quantile(dfTitanic$Age, probs = c(0.25, 0.50, 0.75), na.rm = TRUE)
+
+dfTitanic$Edad_cat <- as.numeric(
+  cut(
+    dfTitanic$Age,
+    breaks = c(-Inf, q[1], q[2], q[3], Inf),
+    labels = c(1, 2, 3, 4),
+    right = TRUE
+  )
+)
+
 # De los 891 registros, el 61,62% no sobrevivió y el 38,38% restante sí lo hizo.
-
-faltantes <- data.frame(
-  Variable = names(titanic),
-  NA_o_vacio = sapply(titanic, function(x) sum(is.na(x) | x == "")),
-  row.names = NULL) %>%
-  mutate(Porcentaje = round(100 * NA_o_vacio / nrow(titanic), 1)) %>%
-  filter(NA_o_vacio > 0)
-print(faltantes, row.names = FALSE)
-
-# De los 891 registros, obtenemos valores faltantes para las siguientes variables:
-# Age, 177 (19.9%); Cabin, 687 (77.1%); Embarked, 2 (0.2%).
-
-# Se decidió imputar los valores faltantes referentes a "Age" y "Embarked".
-# Mientras que no se imputaron los valores faltantes de "Cabin". Para no perder
-# esa información lo que se hizo fue crear dos nuevas variables, utilizadas para
-# reflejar si el pasajero tenía o no cabina.
+# Con respecto a las clases, la mayor cantidad de pasajeros se encontraban en la tercera clase (55,1%, n = 491).
+# El 20,65% se encontraba en segunda clase (n= 184), y el 24,24% restante en primera clase (n = 216).
+# Del total de registros, el 64,75% correspondían a hombres (n = 577). Los pasajeros embarcaron en 
+# Southampton (72,27% , n = 644), Cherbourg (18,85%, n = 168), y Queenstown (8,64%, n = 77). De los 891 pasajeros,
+# 204 tenían cabina asignada, representando el 22,9%. Con respecto a la edad de los pasajeros, el promedio fue de
+# 29.7 años, y el 50% de los pasajeros tenían 28 años o menos (n = 714). El 50% de los pasajeros no tenían hermanos
+# ni esposo/a a bordo. Además, el 50% no tenía padres e hijos a bordo. Para finalizar, la distribución del valor 
+# de la tarifa es sesgada a la derecha, con una mediana de 14,5 libras esterlinas y un promedio de 32,2 libras
+# esterlinas.
 
 # A continuación se calcula la tasa de supervivencia según las categorías consideradas.
 
@@ -99,11 +103,11 @@ tasa_por <- function(df, var) {
     mutate(variable = var)
 }
 
-tasas <- bind_rows(lapply(c("Sex","Pclass","Title","Embarked"),
+tasas <- bind_rows(lapply(c("Sex","Pclass","Edad_cat", "Embarked", "HasCabin"),
                           function(v) tasa_por(dfTitanic, v)))
 tasas$variable <- factor(tasas$variable,
-                         levels = c("Sex","Pclass","Title","Embarked"),
-                         labels = c("Sexo","Clase","Título","Puerto"))
+                         levels = c("Sex","Pclass","Edad_cat","Embarked", "HasCabin"),
+                         labels = c("Sexo","Clase","Grupo etario","Puerto", "Cabina"))
 
 ggplot(tasas, aes(x = nivel, y = tasa)) +
   geom_col(fill = C_SI, width = 0.68) +
@@ -119,100 +123,100 @@ ggplot(tasas, aes(x = nivel, y = tasa)) +
        subtitle = "La línea punteada marca la tasa global (38,4 %)",
        x = NULL, y = "Sobrevivientes")
 
+# - Sexo: del total de las mujeres (n = 314), el 74% sobrevivió, mientras que del total de los hombres,
+# (n = 577), el 19% sobrevivió.
+# - Clase: del total de pasajeros en primera clase (n = 216), el 63% sobrevivió, mientras que del total
+# de pasajeros en segunda clase (n = 184), el 47% sobrevivió, y del total de los pasajeros en tercera clase
+# (n = 491), el 24% sobrevivió.
+# - Grupo etario: el 46% de los pasajeros con a lo sumo 20 años (n = 179), sobrevivió. El 36% de los pasajeros
+# mayores a 20 años y a lo sumo 28 años (n = 183), sobrevivió. El 43% de los pasajeros mayores de 28 años y a lo
+# sumo 38 años (n = 175), sobrevivó. Por último, el 37% del resto de los pasajeros (n = 177), sobrevivió. Cabe
+# mencionar que la tasa global de supervivencia fue de 38,4%.
+# - Puerto: el 55% de los pasajeros que embarcaron en el puerto Cherbourg (n = 168), sobrevivió. El 39% de los
+# pasajeros que embarcaron en Queenstown (n = 77), sobrevivió, y el 34% de los pasajeros que embarcaron en 
+# Southampton (n = 644), sobrevivió.
+# - Cabina: el 30% de los pasajeros que no tenían cabina asignada (n = 687), sobrevivió, mientras que el 67%
+# de los pasajeros que sí tenían cabina (n = 204), sobrevivió.
+
+# -----------------------------------------------------------------------------
+# Análisis de datos faltantes
+# -----------------------------------------------------------------------------
+
+faltantes <- data.frame(
+  Variable = names(titanic),
+  NA_o_vacio = sapply(titanic, function(x) sum(is.na(x) | x == "")),
+  row.names = NULL) %>%
+  mutate(Porcentaje = round(100 * NA_o_vacio / nrow(titanic), 1)) %>%
+  filter(NA_o_vacio > 0)
+print(faltantes, row.names = FALSE)
+
+# De los 891 registros, obtenemos valores faltantes para las siguientes variables:
+# Age, 177 (19.9%); Cabin, 687 (77.1%); Embarked, 2 (0.2%).
+
+# Se decidió imputar solo los valores faltantes referentes a "Age",
+# mientras que no se imputaron los valores faltantes de "Embarked" y de "Cabin". Para no perder
+# la información de "Cabin", lo que se hizo fue crear una nueva variable, utilizada para
+# reflejar si el pasajero tenía o no cabina ("HasCabin"). Por otro lado, debido a que solo se detectaron dos 
+# registros con datos faltantes en "Embarked", se decidió no consideralos en el análisis, por lo cual tampoco
+# requieren una imputación. A su vez, al haber muchos datos faltantes en "Age", se decidió crear una nueva variable,
+# la cual denominamos "Title", que extrae el título presente en "Name", con el objetivo de poder distinguir 
+# distintos grupos y poder imputar los valores faltantes en base a la mediana de cada grupo. 
+
+
 ## 2. PARTICIÓN EN ENTRENAMIENTO Y PRUEBA -------------------------------------
 
 set.seed(semilla)
-indices_train <- unlist(lapply(levels(dfTitanic$Survived), function(cl) {
-  i <- which(dfTitanic$Survived == cl)
-  sample(i, round(0.70 * length(i)))
-}))
-train <- dfTitanic[indices_train, ]
-test  <- dfTitanic[-indices_train, ]
 
-comparacion_split <- data.frame(
-  Conjunto = c("Entrenamiento", "Prueba", "Total"),
-  n = c(nrow(train), nrow(test), nrow(dfTitanic)),
-  Sobrevivientes = c(sum(train$Survived == "Si"), sum(test$Survived == "Si"),
-                     sum(dfTitanic$Survived == "Si")),
-  Proporcion = round(c(mean(train$Survived == "Si"), mean(test$Survived == "Si"),
-                       mean(dfTitanic$Survived == "Si")), 4))
-print(comparacion_split, row.names = FALSE)
-cat("\nLa proporción de sobrevivientes es prácticamente idéntica: la estratificación funcionó.\n")
+partition <- createDataPartition(y = dfTitanic$Survived, p = 0.8, list = FALSE)
 
-# ---- Imputación: parámetros aprendidos SOLO en entrenamiento (evita data leakage) ----
+train <- dfTitanic[partition, ]
+test  <- dfTitanic[-partition, ]
+
+caret.control <- trainControl(method = "repeatedcv",
+                              number = 10, #10kf
+                              repeats = 3) #repetidas 3 veces
+
+# ---- Imputación: parámetros impoutados solo en entrenamiento ----
+
 par_imp <- list(
   edad_por_titulo = tapply(train$Age, train$Title, median, na.rm = TRUE),
-  edad_global     = median(train$Age, na.rm = TRUE),
-  embarked_moda   = names(sort(table(train$Embarked), decreasing = TRUE))[1],
-  fare_mediana    = median(train$Fare, na.rm = TRUE))
+  edad_global     = median(train$Age, na.rm = TRUE))
 
-aplicar_imputacion <- function(df, p) {
-  faltan <- is.na(df$Age)
-  v <- p$edad_por_titulo[as.character(df$Title[faltan])]
-  v[is.na(v)] <- p$edad_global              # título no visto en entrenamiento
-  df$Age_imp <- df$Age
-  df$Age_imp[faltan] <- v
-  df$Age_na <- factor(ifelse(faltan, "Si", "No"), levels = c("No","Si"))
-  df$Embarked[is.na(df$Embarked)] <- p$embarked_moda
-  df$Fare[is.na(df$Fare)] <- p$fare_mediana
-  df
-}
-train <- aplicar_imputacion(train, par_imp)
-test  <- aplicar_imputacion(test,  par_imp)
+par_imp <- list(
+  edad_por_titulo = tapply(train$Age, train$Title, median, na.rm = TRUE))
 
-cat("\n--- Medianas de edad por título estimadas en entrenamiento (años) ---\n")
-print(data.frame(Titulo = names(par_imp$edad_por_titulo),
-                 Mediana_edad = as.numeric(par_imp$edad_por_titulo)), row.names = FALSE)
+train$Age[is.na(train$Age)] <- par_imp$edad_por_titulo[
+  train$Title[is.na(train$Age)]]
 
-# Chequeo de que no quedaron faltantes
-cat("\nNA restantes -> train:", sum(is.na(train$Age_imp)), "| test:", sum(is.na(test$Age_imp)), "\n")
+test$Age[is.na(test$Age)] <- par_imp$edad_por_titulo[
+  test$Title[is.na(test$Age)]]
+
+# Chequeo de que no quedaron faltantes y cuáles son los valores imputados
+
+sum(is.na(train$Age))
+sum(is.na(test$Age))
+aggregate(Age ~ Title, data = train, median)
+
+# Chequeo de que la proporción de sobrevivientes sea similar en train y test
+
+summary(train) # 38,37% de sobrevivientes
+summary(test) # 38,42% de sobrevivientes
 
 ## 3. MODELOS DE REFERENCIA ---------------------------------------------------
 
-metricas <- function(real, pred) {
-  tp <- sum(pred == "Si" & real == "Si"); tn <- sum(pred == "No" & real == "No")
-  fp <- sum(pred == "Si" & real == "No"); fn <- sum(pred == "No" & real == "Si")
-  c(Accuracy      = (tp + tn) / (tp + tn + fp + fn),
-    Sensibilidad  = tp / (tp + fn),
-    Especificidad = tn / (tn + fp),
-    Precision     = if (tp + fp == 0) NA else tp / (tp + fp),
-    F1            = if (tp == 0) 0 else 2 * tp / (2 * tp + fp + fn),
-    Acc_balanceada = 0.5 * (tp / (tp + fn) + tn / (tn + fp)))
-}
+str(train)
 
-# AUC por el estadístico de Mann-Whitney: equivale al área bajo la ROC y es
-# rápido de calcular dentro de los bucles de validación cruzada.
-auc_rapido <- function(y, p) {
-  r <- rank(p); n1 <- sum(y == "Si"); n0 <- sum(y == "No")
-  (sum(r[y == "Si"]) - n1 * (n1 + 1) / 2) / (n1 * n0)
-}
+# Guardar la fórmula para no repetirla
+formula <- formula(Survived ~ Pclass + Sex + Age + HasCabin)
 
-# Folds estratificados y reproducibles
-crear_folds <- function(y, k, semilla) {
-  set.seed(semilla); f <- integer(length(y))
-  for (cl in levels(y)) { i <- sample(which(y == cl)); f[i] <- rep(1:k, length.out = length(i)) }
-  f
-}
+knitr::kable(summary(dfTitanic))
 
-pred_mayoritaria <- factor(rep("No", nrow(test)), levels = c("No","Si"))
-pred_sexo <- factor(ifelse(test$Sex == "female", "Si", "No"), levels = c("No","Si"))
+train$Survived <- factor(train$Survived,
+                         levels = c("Si", "No"))
+levels(train$Survived)
 
-f_base <- Survived ~ Pclass + Sex + Age_imp + SibSp + Parch + Fare + Embarked
-set.seed(222)
-arbol_default <- rpart(f_base, data = train, method = "class")
-pred_default  <- predict(arbol_default, test, type = "class")
-
-referencias <- rbind(
-  "Clase mayoritaria (todos mueren)" = metricas(test$Survived, pred_mayoritaria),
-  "Regla del sexo (mujeres = sobreviven)" = metricas(test$Survived, pred_sexo),
-  "Arbol rpart por defecto" = metricas(test$Survived, pred_default))
-print(round(referencias, 4))
-
-cat(sprintf("\nEl árbol por defecto tiene %d hojas y alcanza %.1f%% de accuracy.\nEsa es la vara exigente que debe superar el modelo tuneado.\n",
-            sum(arbol_default$frame$var == "<leaf>"),
-            100 * referencias["Arbol rpart por defecto", "Accuracy"]))
-
-### hasta acá debería estar bien ###
+arbol.titanic.simple <- rpart(formula, data = dfTitanic, control = rpart.control(minbucket = 50))
+rpart.plot(arbol.titanic.simple) # gráfico del arbol simple
 
 ## 4. VALIDACIÓN CRUZADA, TUNEO Y PODA ----------------------------------------
 
