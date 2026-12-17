@@ -225,33 +225,6 @@ caret.control <- trainControl(method = "repeatedcv",
                               number = 10, #10kf
                               repeats = 3) #repetidas 3 veces
 
-train$Survived = as.factor(train$Survived) # no estaba ya como factor? revisar 
-
-# Arbol de Lu
-
-# arbolcv <- train(Survived ~ ., 
-#                   data = train,
-#                   method = "rpart",
-#                   trControl = caret.control,
-#                   tuneLength = 15) #se usan 15 valores distíntos para de CP
-#  
-# arbolcv 
-
-# Gráfico del mejor modelo, aquel que da cp=0
-
-# prp(arbolcv$finalModel, type = 0, extra = 1, under = TRUE)
-# 
-# 
-# # Probabilidad
-# 
-# knitr::kable(head(predict(arbolcv$finalModel,newdata = test, type = "prob")))
-
-
-# printcp(arbolcv)
-# 
-# plotcp(arbolcv, upper = "splits")
-
-# Construir el árbol de clasificación - Vicky: lo de Lu lo comenté porque de esa manera no podíamos hacer el printcp y plotcp que pide el enunciado
 
 arbol_titanic <- rpart(Survived ~ .,
                        data = train,
@@ -259,6 +232,10 @@ arbol_titanic <- rpart(Survived ~ .,
                        control = rpart.control(cp = 0.001, xval = 10))
 
 printcp(arbol_titanic)
+
+#---------------------------------------------------
+############# Volvió a dar los valores que modificamos ayer (los agregué entre paréntesis)
+#---------------------------------------------------
 
 # Resultados: 
 # Root node error: 272/712 = 0.38202. Significa que tenemos 712 observaciones de entrenamiento y que
@@ -268,10 +245,14 @@ printcp(arbol_titanic)
 # El error relativo de entrenamiento (rel error) disminuye a medida que aumentan las divisiones.
 # Sin embargo, el error de validación cruzada (xerror) no disminuye continuamente.
 
-# El árbol con 15 divisiones tiene un xerror = 0.51838, mientras que el árbol con 4 divisiones tiene un
-# xerror = 0.49632. Por lo tanto, el árbol con 4 divisiones obtiene el menor error de validación cruzada.
+# El árbol con 15 divisiones tiene un xerror = 0.51838 (0.50368), mientras que el árbol con 4 divisiones tiene un
+# xerror = 0.49632 (0.50735). Por lo tanto, el árbol con 4 divisiones obtiene el menor error de validación cruzada.
 
 # Justificación del cp elegido
+
+#---------------------------------------------------
+#############Chequear estos valores
+#---------------------------------------------------
 
 # Mínimo error: el menor error es de 0.49632  que corresponde al cp de 0.0073529 con 4 divisiones.
 # Regla 1-SE: xerror mínimo (0.49632) + xstd (0.038454) correspondiente, lo cual resulta en 0.534774. Se 
@@ -306,6 +287,11 @@ acc_cv <- function(arbol, n_div) {
   fila <- arbol$cptable[arbol$cptable[, "nsplit"] == n_div, ]
   unname(1 - fila["xerror"] * root_err)}
 
+#---------------------------------------------------
+############# Hace falta agregar la tabal comparativa de arbol podado vs completo? 
+# Para mi con las medidas que calculamos antes (4. Validación cruzada) ya estaría. La función desempeno da error
+#---------------------------------------------------
+
 # ---- Tabla comparativa: árbol podado vs. árbol completo ----
 n_max <- max(arbol_titanic$cptable[, "nsplit"])
 
@@ -318,6 +304,8 @@ desempeno <- data.frame(
                metricas(arbol_titanic, train)["Accuracy"],
                acc_cv(arbol_titanic, n_max),
                metricas(arbol_titanic, test)["Accuracy"]))
+
+
 desempeno$Accuracy <- round(desempeno$Accuracy, 3)
 kable(desempeno, caption = "Accuracy en entrenamiento, validación cruzada y prueba")
 
@@ -328,7 +316,7 @@ rpart.plot(modCart_titatic, yesno = TRUE)
 # - El 26% de las mujeres y el 81% de los hombres no sobrevivieron.
 # - El 6% de las mujeres que se encontraba en primera o segunda clase, no sobrevivió. A la vez, el
 # 53% de las mujeres que viajaban en tercera clase no sobrevivió. 
-# - De las mujeres que vijaban en tercera clase que embarcaron en Queenstown, el 23% no sobrevivió. El 61%
+# - De las mujeres que viajaban en tercera clase que embarcaron en Queenstown, el 23% no sobrevivió. El 61%
 # de las mujeres que embarcaron en Southampton y Cherbourg no sobrevivió. 
 # - El 35% de los hombres menores de 10 años no sobrevivió, y el 84% de los mayores de 10 años tampoco sobrevivió.
 
@@ -342,13 +330,31 @@ test$Survived <- factor(test$Survived, levels = c("Si", "No"))
 # Probabilidad de sobrevivir que el árbol le asigna a cada pasajero de test
 prob_test <- predict(modCart_titatic, newdata = test, type = "prob")[, "Si"]
 
-# Si la probabilidad es 0,5 o más, predecimos "Si"; si no, "No"
+# Interpretación (a partir de los pasajeros del grupo test):
+# El pasajero 3 (es mujer, de clase 3 que embarcó en Southampton) al probabilidad de sobrevivir es (1-0.61 = 0.39)
+# El pasajero 7 (es hombre, de 54 años) al probabilidad de sobrevivir es (1-0.84 = 0.16)
+# El pasajero 29 (es mujer, de clase 3 que embarcó en Queenstown) al probabilidad de sobrevivir es (1-0.23 = 0.77)
+
+
+# Ahora se aplica la regla de acuerdo a un umbral elegido (en este caso elegimos 0.5)
+# Si la probabilidad (obtenida en el paso anterior) es 0,5 o más, predecimos "Si"; si no, "No"
 pred_05 <- ifelse(prob_test >= 0.5, "Si", "No")
 pred_05 <- factor(pred_05, levels = c("Si", "No"))
 
 # Matriz de confusión (clase positiva = "Si")
 cm_05 <- confusionMatrix(pred_05, test$Survived, positive = "Si")
 cm_05
+
+#  Confusion Matrix and Statistics
+
+#             Reference
+#   Prediction Si No
+#           Si 35 11
+#           No 33 98
+
+# Accuracy: (35+98)/(35+11+33+98) = 75,14
+# Sensibilidad: 35/(35+33) = 51,47
+# Especificidad: 98/(98+11) = 89,91
 
 # Tomamos cada métrica de la matriz de confusión
 accuracy_05      <- cm_05$overall["Accuracy"]
@@ -357,8 +363,8 @@ especificidad_05 <- cm_05$byClass["Specificity"]
 precision_05     <- cm_05$byClass["Pos Pred Value"]
 
 # AUC (usa las probabilidades, no las clases predichas)
-roc_test <- roc(test$Survived, prob_test, levels = c("No", "Si"), direction = "<")
-auc_05   <- auc(roc_test)
+roc_test <- roc(test$Survived, prob_test, levels = c("Si", "No"), direction = ">")
+auc_05   <- pROC::auc(roc_test)
 
 # Tabla resumen
 tabla_test_05 <- data.frame(
@@ -369,22 +375,137 @@ tabla_test_05$Valor <- round(tabla_test_05$Valor, 3)
 kable(tabla_test_05, caption = "Desempeño en prueba (umbral 0,5)")
 
 # Curva accuracy
-predTest = predict(modCart_titatic, newdata = test, type = "prob")[,2]
+predTest = predict(modCart_titatic, newdata = test, type = "prob")[,1] # 1, predice la primera columna "Si" y 2 predice la segunda columna "No"
 plot(performance(prediction(predTest,test$Survived), "acc"))
 
-# Curva ROC (falta pulir )
-vecPred = as.vector(predict(modCart_titatic, newdata = test, type = "class"))
-mdl_auc <- Metrics::auc(actual = vecPred, predicted = test$Survived)
-pred <- prediction(predict(modCart_titatic, type = "prob", newdata = test)[, 2], test$Survived)
-plot(performance(pred, "tpr", "fpr"),
-     main= paste0("AUC = ", round(mdl_auc, 4)))
-
 # - Curva ROC y AUC.
+
+# Variable respuesta binaria - creamos una variable binaria en el conjunto de prueba que toma el valor 1 si 
+# Survived = "Si" y 0 si es "No". Esta variable se usa para crear la curva ROC.
+obs <- ifelse(test$Survived == "Si", 1, 0)
+
+# Crear objeto de predicción
+pred <- prediction(prob_test, obs)
+
+# Esta función crea un objeto de predicción que reúne:
+#  - prob_test: las probabilidades estimadas por el modelo para cada individuo.
+#  - obs: las categorías realmente observadas, codificadas como 1 (positivo) y 0 (negativo).
+# se genera un objeto que contiene la información necesaria para evaluar el desempeño del clasificador.
+# El resultado es un objeto de clase performance, que contiene el valor calculado.
+
+# Calcular AUC
+auc <- performance(pred, "auc")@y.values[[1]]
+
+# Graficar curva ROC
+plot(
+  performance(pred, "tpr", "fpr"), # tpr: tasa de verdaderos positivo (accuracy), fpr: tasa de falsos positivos.
+  main = paste0("AUC = ", round(auc, 4)),
+  col = "blue",
+  lwd = 2
+)
+
+# Agregar diagonal de referencia
+abline(a = 0, b = 1, lty = 2, col = "gray")
+
+
+
 # 
-# - Si quieren, prueben un umbral distinto de 0,5 y justifiquen cuál eligen.
+# - Si quieren, prueben un umbral distinto de 0,5 y justifiquen cuál eligen. Lu: SUGIERO DEJAR SOLO UMBRAL 0,5
 # 
 # - x(Variabilidad de la estimación: media y desvío de la métrica entre los folds de la validación cruzada.)
 # 
+# La estimación mediante validación cruzada se calcula obteniendo la métrica de desempeño 
+# (por ejemplo, AUC, Accuracy o F1-score) en cada fold y luego calculando la media y el desvío estándar de esos valores.
+
+# Creamos 5 folds estratificados
+set.seed(222)
+
+folds <- createFolds(
+  train$Survived,
+  k = 5,
+  list = TRUE
+)
+
+# Vectores para almacenar las métricas
+auc_folds <- numeric(length(folds))
+accuracy_folds <- numeric(length(folds))
+sensitivity_folds <- numeric(length(folds))
+
+# Validación cruzada
+for (i in seq_along(folds)) {
+  
+  # Separar entrenamiento y validación
+  train_fold <- train[-folds[[i]], ]
+  test_fold  <- train[folds[[i]], ]
+  
+  # Ajustar árbol
+  modelo <- rpart(
+    Survived ~ .,
+    data = train_fold,
+    method = "class"
+  )
+  
+  # Probabilidades estimadas
+  prob <- predict(
+    modelo,
+    newdata = test_fold,
+    type = "prob"
+  )[, "Si"]
+  
+  # Clases predichas
+  pred <- predict(
+    modelo,
+    newdata = test_fold,
+    type = "class"
+  )
+  
+  # Matriz de confusión
+  cm <- confusionMatrix(
+    data = pred,
+    reference = test_fold$Survived,
+    positive = "Si"
+  )
+  
+  # Exactitud
+  accuracy_folds[i] <- cm$overall["Accuracy"]
+  
+  # Sensibilidad
+  sensitivity_folds[i] <- cm$byClass["Sensitivity"]
+  
+  # AUC
+  roc_fold <- pROC::roc(
+    test_fold$Survived,
+    prob,
+    levels = c("No", "Si"),
+    direction = "<",
+    quiet = TRUE
+  )
+  
+  auc_folds[i] <- as.numeric(pROC::auc(roc_fold))
+}
+
+# Resultados por fold
+auc_folds
+accuracy_folds
+sensitivity_folds
+
+# Media y desvío estándar
+mean(auc_folds)
+sd(auc_folds)
+
+mean(accuracy_folds)
+sd(accuracy_folds)
+
+mean(sensitivity_folds)
+sd(sensitivity_folds)
+
+
+# - El AUC promedio es 0,81 (AUC_desvio = 0.046).
+# - La Exactitud promedio es 0,796 (Exactitud_desvio = 0.04).
+# - La Sensibilidad promedio es 0,62 (Sensibilidad_desvio = 0.0075).
+
+
+
 # 6) Interpretación del árbol final
 # 
 # - Gráfico del árbol.
@@ -394,6 +515,50 @@ plot(performance(pred, "tpr", "fpr"),
 # - Importancia de las variables y si es coherente con el contexto histórico ("mujeres y niños primero").
 # 
 # - Limitaciones: qué grupos clasifica peor y qué sesgos puede tener el dataset.
+
+pred_test <- predict(
+  modelo,
+  newdata = test,
+  type = "class"
+)
+
+resultados <- data.frame(
+  observado = test$Survived,
+  predicho = pred_test,
+  sexo = test$Sex,
+  edad = test$Age,
+  clase = test$Pclass
+)
+
+# Exactitud por sexo
+aggregate(
+  observado == predicho ~ sexo,
+  data = resultados,
+  FUN = mean
+)
+
+resultados$grupo_edad <- ifelse(
+  resultados$edad < 10,
+  "Menores de 10",
+  "10 años o más"
+)
+
+# Exactitud de la clasificación de hombres por grupos de edad
+aggregate(
+  I(observado == predicho) ~ grupo_edad,
+  data = subset(resultados, sexo == "male"),
+  FUN = mean
+)
+
+# Exactitud de la clasificación de mujeres por clase
+
+aggregate(
+  I(observado == predicho) ~ clase,
+  data = subset(resultados, sexo == "female"),
+  FUN = mean
+)
+
+
 # 
 # 7) Conclusiones
 # 
