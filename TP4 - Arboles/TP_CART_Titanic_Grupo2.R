@@ -45,11 +45,8 @@ preparar_base <- function(df) {
                                           "Otros"))))
   df$Title <- factor(df$Title, levels = c("Master", "Miss", "Mr", "Mrs", "Otros"))
   
-  df$HasCabin <- factor(
-    ifelse(is.na(df$Cabin) | df$Cabin == "", "No", "Si"),
-    levels = c("No", "Si")
-  )
-  
+  df$HasCabin <- factor(ifelse(is.na(df$Cabin) | df$Cabin == "", "No", "Si"), 
+                        levels = c("No", "Si"))
   return(df)
 }
 
@@ -75,13 +72,10 @@ kable(tabla_sup, caption = "Distribución de la variable respuesta (n = 891)")
 q <- quantile(dfTitanic$Age, probs = c(0.25, 0.50, 0.75), na.rm = TRUE)
 
 dfTitanic$Edad_cat <- as.numeric(
-  cut(
-    dfTitanic$Age,
-    breaks = c(-Inf, q[1], q[2], q[3], Inf),
-    labels = c(1, 2, 3, 4),
-    right = TRUE
-  )
-)
+  cut(dfTitanic$Age, 
+      breaks = c(-Inf, q[1], q[2], q[3], Inf), 
+      labels = c(1, 2, 3, 4), 
+      right = TRUE))
 
 # De los 891 registros, el 61,62% no sobrevivió y el 38,38% restante sí lo hizo.
 # Con respecto a las clases, la mayor cantidad de pasajeros se encontraban en la tercera clase (55,1%, n = 491).
@@ -179,10 +173,6 @@ caret.control <- trainControl(method = "repeatedcv",
 # ---- Imputación: parámetros impoutados solo en entrenamiento ----
 
 par_imp <- list(
-  edad_por_titulo = tapply(train$Age, train$Title, median, na.rm = TRUE),
-  edad_global     = median(train$Age, na.rm = TRUE))
-
-par_imp <- list(
   edad_por_titulo = tapply(train$Age, train$Title, median, na.rm = TRUE))
 
 train$Age[is.na(train$Age)] <- par_imp$edad_por_titulo[
@@ -195,7 +185,7 @@ test$Age[is.na(test$Age)] <- par_imp$edad_por_titulo[
 
 sum(is.na(train$Age))
 sum(is.na(test$Age))
-aggregate(Age ~ Title, data = train, median)
+aggregate(Age ~ Title, data = train, median) # arreglar porque se borró Title de train
 
 # Chequeo de que la proporción de sobrevivientes sea similar en train y test
 
@@ -218,7 +208,6 @@ levels(train$Survived)
 arbol.titanic.simple <- rpart(formula, data = dfTitanic, control = rpart.control(minbucket = 50))
 rpart.plot(arbol.titanic.simple) # gráfico del arbol simple
 
-
 ## 4. Validación cruzada
 
 # Seleccionamos solo las variables que vamos a usar para entrenar el modelo
@@ -233,25 +222,69 @@ caret.control <- trainControl(method = "repeatedcv",
                               number = 10, #10kf
                               repeats = 3) #repetidas 3 veces
 
-train$Survived = as.factor(train$Survived)
+train$Survived = as.factor(train$Survived) # no estaba ya como factor? revisar 
 
-arbolcv <- train(Survived ~ ., 
-                 data = train,
-                 method = "rpart",
-                 trControl = caret.control,
-                 tuneLength = 15) #se usan 15 valores distíntos para de CP
+# Arbol de Lu
 
-arbolcv
+# arbolcv <- train(Survived ~ ., 
+#                   data = train,
+#                   method = "rpart",
+#                   trControl = caret.control,
+#                   tuneLength = 15) #se usan 15 valores distíntos para de CP
+#  
+# arbolcv 
 
 # Gráfico del mejor modelo, aquel que da cp=0
 
-library(rpart.plot)
-prp(arbolcv$finalModel, type = 0, extra = 1, under = TRUE)
+# prp(arbolcv$finalModel, type = 0, extra = 1, under = TRUE)
+# 
+# 
+# # Probabilidad
+# 
+# knitr::kable(head(predict(arbolcv$finalModel,newdata = test, type = "prob")))
 
 
-# Probabilidad
+# printcp(arbolcv)
+# 
+# plotcp(arbolcv, upper = "splits")
 
-knitr::kable(head(predict(arbolcv$finalModel,newdata = test, type = "prob")))
+# Construir el árbol de clasificación - Vicky: lo de Lu lo comenté porque de esa manera no podíamos hacer el printcp y plotcp que pide el enunciado
+
+arbol_titanic <- rpart(Survived ~ .,
+                       data = train,
+                       method = "class",
+                       control = rpart.control(cp = 0.001, xval = 10))
+
+printcp(arbol_titanic)
+
+# Resultados: 
+# Root node error: 272/712 = 0.38202. Significa que tenemos 712 observaciones de entrenamiento y que
+# si el árbol predijera siempre la clase mayoritaria, cometería 272 errores. Eso resulta en un erro 
+# inicial del 38,20 %.
+
+# El error relativo de entrenamiento (rel error) disminuye a medida que aumentan las divisiones.
+# Sin embargo, el error de validación cruzada (xerror) no disminuye continuamente.
+
+# El árbol con 15 divisiones tiene un xerror = 0.47426, mientras que el árbol con 4 divisiones tiene un
+# xerror = 0.46691. Por lo tanto, el árbol con 4 divisiones obtiene el menor error de validación cruzada.
+
+# Justificación del cp elegido
+
+# Mínimo error: el menor error es de 0.46691 que corresponde al cp de 0.0073529 con 4 divisiones.
+# Regla 1-SE: xerror mínimo (0.46691) + xstd (0.037555) correspondiente, lo cual resulta en 0.504465. Se 
+# busca un arbol cuyo xerror sea menor o igual a 0.504465. El arbol de 15 divisiones también tiene un xerror
+# menor a 0.504465, pero se decide seguir con el de 4 divisiones por tener el xerror más bajo.
+
+# Con ambas opciones, se elige el mismo cp de 0.0073529 con 4 divisiones.
+
+plotcp(arbol_titanic, upper = "splits")
+
+# Poda del arbol
+
+modCart_titatic <- prune(arbol_titanic,
+                         cp = arbol_titanic$cptable[arbol_titanic$cptable[, 2] == 4, "CP"])
+
+rpart.plot(modCart_titatic, yesno = TRUE)
 
 
 ## 4. VALIDACIÓN CRUZADA, TUNEO Y PODA ----------------------------------------
