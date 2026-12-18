@@ -516,8 +516,34 @@ sd(sensitivity_folds)
 # 
 # - Limitaciones: qué grupos clasifica peor y qué sesgos puede tener el dataset.
 
+# AGREGADO: gráfico del árbol final
+rpart.plot(modCart_titatic, yesno = 2, extra = 104)
+
+# Para la interpretacion del primer recuadro:
+# No           -> clase que predice el árbol para ese grupo
+# .38  .62     -> proporción de "Si" y de "No" (sobrevivió / no sobrevivió)
+# 100%         -> qué porcentaje del total de pasajeros cae en esa caja
+
+# Arriba de todo: de todos los pasajeros, el 38% sobrevivió y el 62% no. 
+# Si no supiéramos nada más, predeciríamos "No".
+# Primera pregunta, "¿sex = female?":
+# Por la izquierda (mujeres, 35% de los pasajeros), el 74% sobrevivió, así que predice "Si".
+# Por la derecha (hombres, 65%), solo el 19% sobrevivió, así que predice "No".
+
+# AGREGADO: reglas de las hojas en lenguaje llano
+# - Mujeres de 1ª y 2ª clase: casi todas sobreviven (94%).
+# - Mujeres de 3ª clase que embarcaron en Southampton o Cherbourg: la mayoría no sobrevive (61%).
+# - Varones menores de 10 años: la mayoría sobrevive (65%).
+# - Varones de 10 años o más: casi ninguno sobrevive (84% no sobrevive).
+
+# AGREGADO: importancia de las variables (en %)
+round(100 * modCart_titatic$variable.importance / sum(modCart_titatic$variable.importance), 1)
+
+# AGREGADO: el sexo es la variable más importante (59%), seguida por la clase (17%) y la edad (13%).
+# Es coherente con "mujeres y niños primero" y con el mejor acceso a los botes de la primer y segunda clase.
+
 pred_test <- predict(
-  modelo,
+  modCart_titatic,   # antes decía: modelo
   newdata = test,
   type = "class"
 )
@@ -558,8 +584,34 @@ aggregate(
   FUN = mean
 )
 
+# AGREGADO: limitaciones (resultados en el conjunto de prueba)
+# - El árbol clasifica peor a las mujeres de 3ª clase (acierta el 48,64%) y a los varones
+#   menores de 10 años (acierta el 40%, aunque son solo 10 casos).
+# - A todos los varones de 10 años o más los predice "No sobrevive", por lo que no
+#   detecta a los que sí sobrevivieron.
+# - Sesgos del dataset: no incluye a la tripulación, la edad falta en el 20% de los
+#   casos (se imputó), y hay más no sobrevivientes (62%), por lo que el árbol
+#   tiende a predecir "No".
 
-# 
+
 # 7) Conclusiones
-# 
-# - ¿Qué capacidad predictiva tiene el árbol? ¿Lo usarían? ¿Qué mejorarían?
+#
+# - Capacidad predictiva: el árbol podado (4 divisiones) clasifica bien al 75% de los
+#   pasajeros de prueba (AUC = 0,80), frente al 61,6% que se lograría prediciendo
+#   siempre "No sobrevivió". Reconoce muy bien a quienes no sobrevivieron
+#   (especificidad 90%), pero solo detecta a la mitad de los sobrevivientes
+#   (sensibilidad 51%). En validación cruzada el accuracy fue algo mayor (~0,81),
+#   lo que indica que el resultado depende de qué pasajeros caen en cada conjunto.
+#
+# - ¿Lo usaríamos? Sí, como modelo explicativo: con pocas reglas simples reproduce
+#   el criterio histórico de "mujeres y niños primero" y la ventaja de la 1ª y 2ª
+#   clase. No lo usaríamos para predecir casos individuales con confianza: con las
+#   mujeres de 3ª clase acierta apenas la mitad de las veces, y hay muy pocos niños
+#   para sacar conclusiones.
+#
+# - Mejoras: incorporar más variables (Title, tamaño de la familia, tarifa), probar
+#   un umbral menor a 0,5 para detectar más sobrevivientes, repetir la partición con
+#   distintas semillas para ver qué tan estable es el resultado. Con otro 
+#   umbral: el gráfico no cambia, pero las predicciones sí. Por ejemplo, con 0,3 las
+#   mujeres de 3ª clase de Southampton y Cherbourg pasarían a predecirse "Si". Eso 
+#   subiría la sensibilidad, a cambio de más falsos positivos.
