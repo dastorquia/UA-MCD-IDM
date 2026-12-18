@@ -33,7 +33,7 @@ tema <- theme_minimal(base_size = 11) +
 theme_set(tema)
 
 ## 1. EXPLORACIÓN Y PREPARACIÓN DE LOS DATOS ----------------------------------
-
+titanic <- read.csv("titanic.csv", stringsAsFactors = FALSE)
 
 # -----------------------------------------------------------------------------
 # Preparación de la base de datos
@@ -186,7 +186,7 @@ test$Age[is.na(test$Age)] <- par_imp$edad_por_titulo[
 
 sum(is.na(train$Age))
 sum(is.na(test$Age))
-aggregate(Age ~ Title, data = train, median) # arreglar porque se borró Title de train
+aggregate(Age ~ Title, data = train, median)
 
 # Chequeo de que la proporción de sobrevivientes sea similar en train y test
 
@@ -207,7 +207,7 @@ train$Survived <- factor(train$Survived,
 levels(train$Survived)
 
 set.seed(semilla)
-arbol.titanic.simple <- rpart(formula_simple, data = dfTitanic, control = rpart.control(minbucket = 50))
+arbol.titanic.simple <- rpart(formula_simple, data = train, control = rpart.control(minbucket = 50))
 rpart.plot(arbol.titanic.simple) # gráfico del arbol simple
 
 ## 4. VALIDACION CRUZADA  ---------------------------------------------------
@@ -224,7 +224,7 @@ caret.control <- trainControl(method = "repeatedcv",
                               number = 10, #10kf
                               repeats = 3) #repetidas 3 veces
 
-
+set.seed(semilla)
 arbol_titanic <- rpart(Survived ~ .,
                        data = train,
                        method = "class",
@@ -232,9 +232,6 @@ arbol_titanic <- rpart(Survived ~ .,
 
 printcp(arbol_titanic)
 
-#---------------------------------------------------
-############# Volvió a dar los valores que modificamos ayer (los agregué entre paréntesis)
-#---------------------------------------------------
 
 # Resultados: 
 # Root node error: 272/712 = 0.38202. Significa que tenemos 712 observaciones de entrenamiento y que
@@ -244,19 +241,14 @@ printcp(arbol_titanic)
 # El error relativo de entrenamiento (rel error) disminuye a medida que aumentan las divisiones.
 # Sin embargo, el error de validación cruzada (xerror) no disminuye continuamente.
 
-# El árbol con 15 divisiones tiene un xerror = 0.51838 (0.50368), mientras que el árbol con 4 divisiones tiene un
-# xerror = 0.49632 (0.50735). Por lo tanto, el árbol con 4 divisiones obtiene el menor error de validación cruzada.
+# El árbol con 15 divisiones tiene un xerror = 0.53309, mientras que el árbol con 4 divisiones tiene un
+# xerror = 0.49265. Por lo tanto, el árbol con 4 divisiones obtiene el menor error de validación cruzada.
 
 # Justificación del cp elegido
 
-#---------------------------------------------------
-#############Chequear estos valores
-#---------------------------------------------------
-
-# Mínimo error: el menor error es de 0.49632  que corresponde al cp de 0.0073529 con 4 divisiones.
-# Regla 1-SE: xerror mínimo (0.49632) + xstd (0.038454) correspondiente, lo cual resulta en 0.534774. Se 
-# busca un arbol cuyo xerror sea menor o igual a 0.534774. El arbol de 15 divisiones también tiene un xerror
-# menor a 0.534774, pero se decide seguir con el de 4 divisiones por tener el xerror más bajo.
+# Mínimo error: el menor error es de 0.49265  que corresponde al cp de 0.0073529 con 4 divisiones.
+# Regla 1-SE: xerror mínimo (0.49265) + xstd (0.038345) correspondiente, lo cual resulta en 0.530995. Se 
+# busca un arbol cuyo xerror sea menor o igual a 0.530995.
 
 # Con ambas opciones, se elige el mismo cp de 0.0073529 con 4 divisiones.
 
@@ -279,17 +271,13 @@ metricas <- function(modelo, datos) {
   c(Accuracy      = unname(cm$overall["Accuracy"]),
     Sensibilidad  = unname(cm$byClass["Sensitivity"]),
     Especificidad = unname(cm$byClass["Specificity"]),
-    AUC           = as.numeric(auc(roc_obj)))}
+    AUC           = as.numeric(pROC::auc(roc_obj)))}
 
 # Accuracy de validación cruzada (10-fold de rpart) para un árbol de n_div divisiones
 acc_cv <- function(arbol, n_div) {
   fila <- arbol$cptable[arbol$cptable[, "nsplit"] == n_div, ]
   unname(1 - fila["xerror"] * root_err)}
 
-#---------------------------------------------------
-############# Hace falta agregar la tabal comparativa de arbol podado vs completo? 
-# Para mi con las medidas que calculamos antes (4. Validación cruzada) ya estaría. La función desempeno da error
-#---------------------------------------------------
 
 # ---- Tabla comparativa: árbol podado vs. árbol completo ----
 n_max <- max(arbol_titanic$cptable[, "nsplit"])
@@ -309,14 +297,14 @@ desempeno$Accuracy <- round(desempeno$Accuracy, 3)
 kable(desempeno, caption = "Accuracy en entrenamiento, validación cruzada y prueba")
 
 set.seed(semilla)
-rpart.plot(modCart_titatic, yesno = TRUE) #se repite el grafico en 520
+rpart.plot(modCart_titatic, yesno = TRUE)
 
 # - De las interpretaciones del conjunto de train, el 62% de los pasajeros no sobrevivió.
 # - El 26% de las mujeres y el 81% de los hombres no sobrevivieron.
 # - El 6% de las mujeres que se encontraba en primera o segunda clase, no sobrevivió. A la vez, el
 # 53% de las mujeres que viajaban en tercera clase no sobrevivió. 
 # - De las mujeres que viajaban en tercera clase que embarcaron en Queenstown, el 23% no sobrevivió. El 61%
-# de las mujeres que embarcaron en Southampton y Cherbourg no sobrevivió. 
+# de las mujeres que embarcaron en Southampton y Cherbourg no sobrevivió.
 # - El 35% de los hombres menores de 10 años no sobrevivió, y el 84% de los mayores de 10 años tampoco sobrevivió.
 
 ## 5. EVALUACIÓN DEL MODELO FINAL SOBRE EL CONJUNTO DE PRUEBA -----------------
@@ -330,9 +318,9 @@ test$Survived <- factor(test$Survived, levels = c("Si", "No"))
 prob_test <- predict(modCart_titatic, newdata = test, type = "prob")[, "Si"]
 
 # Interpretación (a partir de los pasajeros del grupo test):
-# El pasajero 3 (es mujer, de clase 3 que embarcó en Southampton) al probabilidad de sobrevivir es (1-0.61 = 0.39)
-# El pasajero 7 (es hombre, de 54 años) al probabilidad de sobrevivir es (1-0.84 = 0.16)
-# El pasajero 29 (es mujer, de clase 3 que embarcó en Queenstown) al probabilidad de sobrevivir es (1-0.23 = 0.77)
+# El pasajero 3 (es mujer, de clase 3 que embarcó en Southampton) la probabilidad de sobrevivir es (1-0.61 = 0.39)
+# El pasajero 7 (es hombre, de 54 años) la probabilidad de sobrevivir es (1-0.84 = 0.16)
+# El pasajero 29 (es mujer, de clase 3 que embarcó en Queenstown) la probabilidad de sobrevivir es (1-0.23 = 0.77)
 
 
 # Ahora se aplica la regla de acuerdo a un umbral elegido (en este caso elegimos 0.5)
@@ -344,16 +332,6 @@ pred_05 <- factor(pred_05, levels = c("Si", "No"))
 cm_05 <- confusionMatrix(pred_05, test$Survived, positive = "Si")
 cm_05
 
-#  Confusion Matrix and Statistics
-
-#             Reference
-#   Prediction Si No
-#           Si 35 11
-#           No 33 98
-
-# Accuracy: (35+98)/(35+11+33+98) = 75,14
-# Sensibilidad: 35/(35+33) = 51,47
-# Especificidad: 98/(98+11) = 89,91
 
 # Tomamos cada métrica de la matriz de confusión
 accuracy_05      <- cm_05$overall["Accuracy"]
@@ -406,13 +384,6 @@ plot(
 # Agregar diagonal de referencia
 abline(a = 0, b = 1, lty = 2, col = "gray")
 
-
-
-# 
-# - Si quieren, prueben un umbral distinto de 0,5 y justifiquen cuál eligen. Lu: SUGIERO DEJAR SOLO UMBRAL 0,5
-# 
-# - x(Variabilidad de la estimación: media y desvío de la métrica entre los folds de la validación cruzada.)
-# 
 # La estimación mediante validación cruzada se calcula obteniendo la métrica de desempeño 
 # (por ejemplo, AUC, Accuracy o F1-score) en cada fold y luego calculando la media y el desvío estándar de esos valores.
 
@@ -441,7 +412,8 @@ for (i in seq_along(folds)) {
   modelo <- rpart(
     Survived ~ .,
     data = train_fold,
-    method = "class"
+    method = "class",
+    control = rpart.control(cp = 0.0073529)
   )
   
   # Probabilidades estimadas
@@ -499,23 +471,15 @@ mean(sensitivity_folds)
 sd(sensitivity_folds)
 
 
-# - El AUC promedio es 0,81 (AUC_desvio = 0.046).
+# - El AUC promedio es 0,81 (AUC_desvio = 0.055).
 # - La Exactitud promedio es 0,796 (Exactitud_desvio = 0.04).
-# - La Sensibilidad promedio es 0,62 (Sensibilidad_desvio = 0.0075).
+# - La Sensibilidad promedio es 0,64 (Sensibilidad_desvio = 0.09).
 
 
 
 # 6) Interpretación del árbol final
-# 
-# - Gráfico del árbol.
-# 
-# - Describan, en lenguaje llano, las reglas de al menos 3 hojas (por ejemplo: "mujeres de 1ª y 2ª clase: casi todas sobreviven").
-# 
-# - Importancia de las variables y si es coherente con el contexto histórico ("mujeres y niños primero").
-# 
-# - Limitaciones: qué grupos clasifica peor y qué sesgos puede tener el dataset.
 
-# AGREGADO: gráfico del árbol final
+# Gráfico del árbol final
 rpart.plot(modCart_titatic, yesno = 2, extra = 104)
 
 # Para la interpretacion del primer recuadro:
@@ -529,20 +493,19 @@ rpart.plot(modCart_titatic, yesno = 2, extra = 104)
 # Por la izquierda (mujeres, 35% de los pasajeros), el 74% sobrevivió, así que predice "Si".
 # Por la derecha (hombres, 65%), solo el 19% sobrevivió, así que predice "No".
 
-# AGREGADO: reglas de las hojas en lenguaje llano
 # - Mujeres de 1ª y 2ª clase: casi todas sobreviven (94%).
 # - Mujeres de 3ª clase que embarcaron en Southampton o Cherbourg: la mayoría no sobrevive (61%).
 # - Varones menores de 10 años: la mayoría sobrevive (65%).
 # - Varones de 10 años o más: casi ninguno sobrevive (84% no sobrevive).
 
-# AGREGADO: importancia de las variables (en %)
+# Importancia de las variables (en %)
 round(100 * modCart_titatic$variable.importance / sum(modCart_titatic$variable.importance), 1)
 
-# AGREGADO: el sexo es la variable más importante (59%), seguida por la clase (17%) y la edad (13%).
+# El sexo es la variable más importante (59%), seguida por la clase (17%) y la edad (13%).
 # Es coherente con "mujeres y niños primero" y con el mejor acceso a los botes de la primer y segunda clase.
 
 pred_test <- predict(
-  modCart_titatic,   # antes decía: modelo
+  modCart_titatic,
   newdata = test,
   type = "class"
 )
@@ -583,7 +546,7 @@ aggregate(
   FUN = mean
 )
 
-# AGREGADO: limitaciones (resultados en el conjunto de prueba)
+# Limitaciones (resultados en el conjunto de prueba)
 # - El árbol clasifica peor a las mujeres de 3ª clase (acierta el 48,64%) y a los varones
 #   menores de 10 años (acierta el 40%, aunque son solo 10 casos).
 # - A todos los varones de 10 años o más los predice "No sobrevive", por lo que no
@@ -610,7 +573,4 @@ aggregate(
 #
 # - Mejoras: incorporar más variables (Title, tamaño de la familia, tarifa), probar
 #   un umbral menor a 0,5 para detectar más sobrevivientes, repetir la partición con
-#   distintas semillas para ver qué tan estable es el resultado. Con otro 
-#   umbral: el gráfico no cambia, pero las predicciones sí. Por ejemplo, con 0,3 las
-#   mujeres de 3ª clase de Southampton y Cherbourg pasarían a predecirse "Si". Eso 
-#   subiría la sensibilidad, a cambio de más falsos positivos.
+#   distintas semillas para ver qué tan estable es el resultado.
