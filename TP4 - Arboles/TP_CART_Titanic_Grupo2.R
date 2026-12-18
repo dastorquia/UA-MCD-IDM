@@ -34,7 +34,6 @@ theme_set(tema)
 
 ## 1. EXPLORACIÓN Y PREPARACIÓN DE LOS DATOS ----------------------------------
 
-titanic <- read.csv("~/UA-MCD-IDM/TP4 - Arboles/titanic.csv", stringsAsFactors = FALSE)
 
 # -----------------------------------------------------------------------------
 # Preparación de la base de datos
@@ -57,8 +56,8 @@ dfTitanic <- titanic %>%
   mutate(Survived = factor(Survived, levels = c(1,0), labels = c("Si","No")),
          Pclass   = factor(Pclass),
          Sex      = factor(Sex),
-         Embarked = factor(na_if(Embarked, "")),
-         PassengerId = factor(PassengerId)) %>%   # el vacío pasa a NA
+         Embarked = factor(na_if(Embarked, "")),   # el vacío pasa a NA
+         PassengerId = factor(PassengerId)) %>%   
   preparar_base()
 
 skim(dfTitanic)
@@ -199,7 +198,7 @@ summary(test) # 38,42% de sobrevivientes
 str(train)
 
 # Guardar la fórmula para no repetirla
-formula <- formula(Survived ~ Pclass + Sex + Age + HasCabin)
+formula_simple <- formula(Survived ~ Pclass + Sex + Age + HasCabin)
 
 knitr::kable(summary(dfTitanic))
 
@@ -208,14 +207,14 @@ train$Survived <- factor(train$Survived,
 levels(train$Survived)
 
 set.seed(semilla)
-arbol.titanic.simple <- rpart(formula, data = dfTitanic, control = rpart.control(minbucket = 50))
+arbol.titanic.simple <- rpart(formula_simple, data = dfTitanic, control = rpart.control(minbucket = 50))
 rpart.plot(arbol.titanic.simple) # gráfico del arbol simple
 
 ## 4. VALIDACION CRUZADA  ---------------------------------------------------
 
 # Seleccionamos solo las variables que vamos a usar para entrenar el modelo
 
-train <- train[, c(2, 3, 5, 6, 12, 14)]
+train <- train[, c("Survived", "Pclass", "Sex", "Age", "Embarked", "HasCabin")]
 
 # Eliminamos los 2 registros que tienen valores faltantes en Embarked
 
@@ -310,7 +309,7 @@ desempeno$Accuracy <- round(desempeno$Accuracy, 3)
 kable(desempeno, caption = "Accuracy en entrenamiento, validación cruzada y prueba")
 
 set.seed(semilla)
-rpart.plot(modCart_titatic, yesno = TRUE)
+rpart.plot(modCart_titatic, yesno = TRUE) #se repite el grafico en 520
 
 # - De las interpretaciones del conjunto de train, el 62% de los pasajeros no sobrevivió.
 # - El 26% de las mujeres y el 81% de los hombres no sobrevivieron.
@@ -418,7 +417,7 @@ abline(a = 0, b = 1, lty = 2, col = "gray")
 # (por ejemplo, AUC, Accuracy o F1-score) en cada fold y luego calculando la media y el desvío estándar de esos valores.
 
 # Creamos 5 folds estratificados
-set.seed(222)
+set.seed(semilla)
 
 folds <- createFolds(
   train$Survived,
